@@ -772,6 +772,15 @@ class NiScanningProbeInterfuseBare(ScanningProbeInterface):
 
         t_start = time.perf_counter()
         try:
+            # The timer's timeout is a queued connection, and the timer can be armed both by a move
+            # (move_absolute, logic thread) and by a scan start (_start_scan, module thread) before
+            # the first tick ran. A second, stale tick then arrives after the move has finished and
+            # the hardware-timed scan has already reserved the AO channels; get_position() below would
+            # re-enable ni_ao and fail with DAQmx -50103 "resource is reserved". Ignore such ticks.
+            with self._thread_lock_cursor:
+                if self._abort_cursor_move or self._ni_finite_sampling_io().is_running:
+                    return
+
             current_pos_vec = self._pos_dict_to_vec(self.bare_scanner.get_position(self))
 
             with self._thread_lock_cursor:
