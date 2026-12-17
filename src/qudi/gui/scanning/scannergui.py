@@ -32,7 +32,7 @@ import qudi.util.uic as uic
 from qudi.core.connector import Connector
 from qudi.core.statusvariable import StatusVar
 from qudi.core.configoption import ConfigOption
-from qudi.interface.scanning_probe_interface import ScanData
+from qudi.interface.scanning_probe_interface import ScanData, BackScanCapability
 from qudi.core.module import GuiBase
 
 from qudi.gui.scanning.tilt_correction_dockwidget import TiltCorrectionDockWidget
@@ -908,7 +908,28 @@ class ScannerGui(GuiBase):
         if set_target:
             self.set_scanner_target_position(scan_data.scanner_target_at_start)
         self._update_scan_data(scan_data, back_scan_data)
+        self._apply_history_scan_settings(scan_data, back_scan_data)
         self.set_active_tab(scan_data.settings.axes)
+
+    def _apply_history_scan_settings(self, scan_data: ScanData, back_scan_data: Optional[ScanData]):
+        """ Apply range and resolution of a restored history entry to the scanning logic, so the
+        next scan uses the settings shown in the GUI (not those of the last performed scan).
+        """
+        scan_logic: ScanningProbeLogic = self._scanning_logic()
+        if scan_logic.module_state() != 'idle':
+            return
+        settings = scan_data.settings
+        for ax, rng, res in zip(settings.axes, settings.range, settings.resolution):
+            if tuple(scan_logic.scan_ranges.get(ax, ())) != tuple(rng):
+                scan_logic.set_scan_range(ax, tuple(rng))
+            if scan_logic.scan_resolution.get(ax) != res:
+                scan_logic.set_scan_resolution(ax, res)
+        if back_scan_data is not None and \
+                BackScanCapability.RESOLUTION_CONFIGURABLE in scan_logic.back_scan_capability:
+            fast_axis = back_scan_data.settings.axes[0]
+            back_res = back_scan_data.settings.resolution[0]
+            if scan_logic.back_scan_resolution.get(fast_axis) != back_res:
+                scan_logic.set_back_scan_resolution(fast_axis, back_res)
 
     @QtCore.Slot(ScanData, ScanData)
     def _update_scan_data(self, scan_data: ScanData, back_scan_data: Optional[ScanData]):
