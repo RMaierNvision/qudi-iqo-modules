@@ -172,6 +172,8 @@ class PulsedMeasurementGui(GuiBase):
     _show_laser_index = StatusVar(default=0)
     _ana_param_errorbars = StatusVar('ana_param_errorbars_CheckBox', False)
     _predefined_methods_to_show = StatusVar('predefined_methods_to_show', [])
+    # last used parameters of the predefined methods: {method_name: {param_name: value}}
+    _predefined_method_values = StatusVar('predefined_method_values', dict())
 
     # signals
     sigPulseGeneratorSettingsUpdated = QtCore.Signal()
@@ -1220,8 +1222,46 @@ class PulsedMeasurementGui(GuiBase):
         return
 
     def _deactivate_predefined_methods_ui(self):
-        # TODO: Implement
-        pass
+        # Remember the current parameter values of all predefined methods (restored on activation)
+        values = dict(self._predefined_method_values)
+        for method_name in self._pm.method_param_widgets:
+            params = self._get_predefined_method_params(method_name)
+            if params is None:
+                continue
+            values[method_name] = {name: self._predefined_param_to_storable(val)
+                                   for name, val in params.items()}
+        self._predefined_method_values = values
+
+    @staticmethod
+    def _predefined_param_to_storable(value):
+        """ Plain Python value for the status file (Enum by name, numpy scalars as Python types). """
+        if isinstance(value, Enum):
+            return value.name
+        if isinstance(value, np.generic):
+            return value.item()
+        return value
+
+    def _restored_predefined_param(self, method_name, param_name, default):
+        """ Return the stored value of a predefined method parameter if it fits the type of the
+        default value, otherwise the default.
+        """
+        stored = self._predefined_method_values.get(method_name, dict()).get(param_name, None)
+        if stored is None:
+            return default
+        try:
+            if type(default) is bool:
+                return stored if isinstance(stored, bool) else default
+            if type(default) is float:
+                return float(stored) if isinstance(stored, (int, float)) and not isinstance(stored, bool) else default
+            if type(default) is int:
+                return int(stored) if isinstance(stored, int) and not isinstance(stored, bool) else default
+            if type(default) is str:
+                return stored if isinstance(stored, str) else default
+            if isinstance(default, Enum):
+                return type(default)[stored]
+        except (KeyError, ValueError, TypeError):
+            pass
+        return default
 
     def _pm_apply_hardware_constraints(self):
         # TODO: Implement
@@ -1364,6 +1404,8 @@ class PulsedMeasurementGui(GuiBase):
             # run through all parameters of the current method and create the widgets
             self._pm.method_param_widgets[method_name] = dict()
             for param_index, (param_name, param) in enumerate(method_params[method_name].items()):
+                    # use the value from the last session if there is one
+                    param = self._restored_predefined_param(method_name, param_name, param)
                     # create a label for the parameter
                     param_label = QtWidgets.QLabel(groupBox)
                     param_label.setText(param_name)
@@ -2030,14 +2072,11 @@ class PulsedMeasurementGui(GuiBase):
             self._mw.action_run_stop.setEnabled(True)
             self._mw.loading_indicator_action.setVisible(False)
 
-    def generate_predefined_clicked(self, method_name, sample_and_load=False):
-        """
+    def _get_predefined_method_params(self, method_name):
+        """ Read the parameters of a predefined method from its input widgets.
 
-        @param str method_name:
-        @param bool sample_and_load:
+        @return dict: {param_name: value}, None if a widget could not be read
         """
-        # get parameters from input widgets
-        # Store parameters together with the parameter names in a dictionary
         param_dict = dict()
         for param_name, widget in self._pm.method_param_widgets[method_name].items():
             if hasattr(widget, 'isChecked'):
@@ -2051,7 +2090,19 @@ class PulsedMeasurementGui(GuiBase):
             else:
                 self.log.error('Not possible to get the value from the widgets, since it does not '
                                'have one of the possible access methods!')
-                return
+                return None
+        return param_dict
+
+    def generate_predefined_clicked(self, method_name, sample_and_load=False):
+        """
+
+        @param str method_name:
+        @param bool sample_and_load:
+        """
+        # get parameters from input widgets
+        param_dict = self._get_predefined_method_params(method_name)
+        if param_dict is None:
+            return
 
         if sample_and_load:
             # disable buttons
